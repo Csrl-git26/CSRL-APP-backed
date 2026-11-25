@@ -12,6 +12,8 @@ export function getTestLogicalIndex(name) {
   if (['CMT', 'JCT', 'NCT', 'MCT'].includes(prefix)) {
     return num * 20 + 5;
   }
+  // Confirmed JEE sequence: CMT02, RMT01, CMT03.
+  if (prefix === 'RMT' && num === 1) return 55;
   if (['FMT', 'NFT', 'MFT'].includes(prefix)) {
     return 1000 + num * 10;
   }
