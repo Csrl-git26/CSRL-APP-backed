@@ -1042,6 +1042,8 @@ export function sortTestRowsChronologically(rows) {
     if (!seq) return -1;
     if (seq.prefix === 'MT' || seq.prefix === 'PT') return seq.num * 10;
     if (seq.prefix === 'CMT' || seq.prefix === 'JCT') return seq.num * 20 + 5;
+    // RMT01 was conducted between CMT02 and CMT03.
+    if (seq.prefix === 'RMT' && seq.num === 1) return 55;
     if (seq.prefix === 'FMT') return 1000 + seq.num * 10;
     return -1;
   };
