@@ -1,4 +1,7 @@
 import StudentRawMarks from '../models/StudentRawMarks.js';
+import TopicMap from '../models/TopicMap.js';
+import { TestBranch } from './testBranchService.js';
+import { reconcileMainResults } from '../utils/reconcileMainResults.js';
 import { applyVerifiedRawScores } from '../utils/testSubjectMapping.js';
 import { filterApplicationData } from './testBranchService.js';
 import NodeCache from 'node-cache';
@@ -8,7 +11,7 @@ import Profile from '../models/Profile.js';
 import TestScore from '../models/TestScore.js';
 import { parseTestColumn, flatToNested, nestedToFlat, extractColumnsFromNestedTests } from '../utils/testColumns.js';
 
-const GLOBAL_DATA_CACHE_KEY = 'globalData_v3_subjects';
+const GLOBAL_DATA_CACHE_KEY = 'globalData_v4_reconciled';
 const pendingGlobalQueries = new Map();
 
 function readCacheTtlMs() {
@@ -416,8 +419,11 @@ async function fetchCenterDataFromDbOnce(centerCode) {
 }
 
 async function repairVerifiedScores(data) {
-  const raw = await StudentRawMarks.find({ testId: 'NCT01' }).lean();
-  return applyVerifiedRawScores(data, raw, parseTestColumn);
+  const [raw, maps, catalog] = await Promise.all([
+    StudentRawMarks.find({}).lean(), TopicMap.find({}).lean(), TestBranch.find({}).lean(),
+  ]);
+  const verified = applyVerifiedRawScores(data, raw, parseTestColumn);
+  return reconcileMainResults(verified, raw, maps, catalog);
 }
 
 export async function loadGlobalDataFromDb() {
@@ -477,7 +483,7 @@ export async function loadCenterDataFromDb(centerCode) {
   }
 
   const normCenter = normalizeCenterCode(centerCode);
-  const cacheKey = `centerData_v3_subjects_${normCenter}`;
+  const cacheKey = `centerData_v4_reconciled_${normCenter}`;
   
   if (pendingGlobalQueries.has(cacheKey)) {
     return pendingGlobalQueries.get(cacheKey);
@@ -606,26 +612,14 @@ export async function loadSingleStudentDataFromDb(centerCode, rollKey) {
     });
   }
 
-  await initMongo();
-  const normCenter = normalizeCenterCode(centerCode);
-
-  const [profileDoc, testDoc] = await Promise.all([
-    Profile.findOne({ centerCode: new RegExp(`^${normCenter}$`, 'i'), ROLL_KEY: rollKey }).lean(),
-    TestScore.findOne({ centerCode: new RegExp(`^${normCenter}$`, 'i'), ROLL_KEY: rollKey }).lean()
-  ]);
-
-  const pDocs = profileDoc ? [profileDoc] : [];
-  const tDocs = testDoc ? [testDoc] : [];
-  
-  const processed = await repairVerifiedScores(processDbDocuments(pDocs, tDocs));
-  
-  // We still need the global testColumns so charts render properly
-  const centerData = await loadCenterDataFromDb(centerCode);
-  
+  // Use the same reconciled cohort as the dashboard. A one-student DB query
+  // cannot establish whether a centre's complete marks-sheet roster is valid.
+  const global = await loadGlobalDataFromDb();
+  const centre = sliceCenterFromGlobal(global, centerCode);
+  const roll = String(rollKey).trim().replace(/\.0+$/, '').toUpperCase();
   return filterApplicationData({
-    profiles: processed.profiles,
-    tests: processed.tests,
-    testColumns: centerData.testColumns
+    profiles: centre.profiles.filter(p => String(p.ROLL_KEY).trim().toUpperCase() === roll),
+    tests: centre.tests.filter(t => String(t.ROLL_KEY).trim().toUpperCase() === roll),
+    testColumns: global.testColumns,
   });
 }
-
