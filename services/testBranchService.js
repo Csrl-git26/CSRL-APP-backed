@@ -1,3 +1,4 @@
+import { withTestOrder, setTestOrder, getNeetTestOrder, compareTestsAsc } from '../utils/testSort.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import mongoose from 'mongoose';
 import { parseTestColumn, flatToNested } from '../utils/testColumns.js';
@@ -6,6 +7,7 @@ const schema = new mongoose.Schema({
   testId: { type: String, required: true, unique: true },
   stream: { type: String, enum: ['JEE', 'NEET'], required: true },
   branch: { type: String, enum: ['MAIN', 'ADVANCED', null], default: null },
+  firstResultUploadedAt: { type: Date, default: null },
 }, { timestamps: true });
 export const TestBranch = mongoose.models.TestBranch || mongoose.model('TestBranch', schema);
 const requests = new AsyncLocalStorage();
@@ -13,7 +15,7 @@ export const currentTestBranch = () => requests.getStore()?.branch;
 export function testBranchMiddleware(req, res, next) {
   const branch = req.method === 'GET' ? (req.query.branch || 'MAIN') : undefined;
   if (branch && !['MAIN', 'ADVANCED'].includes(branch)) return res.status(400).json({ message: 'Invalid JEE branch' });
-  requests.run({ branch }, next);
+  withTestOrder(() => requests.run({ branch }, next));
 }
 export function matchesTestBranch(testId, branch, catalog = []) {
   if (!branch) return true;
@@ -26,7 +28,9 @@ async function catalogForRequest() {
   if (!ctx?.branch) return [];
   // Keep metadata request-local; never share an in-flight branch selection across users.
   ctx.catalog ||= TestBranch.find({}).lean().exec();
-  return ctx.catalog;
+  const catalog = await ctx.catalog;
+  setTestOrder(catalog);
+  return catalog;
 }
 export async function filterTestDocuments(docs) {
   const branch = currentTestBranch();
@@ -36,11 +40,14 @@ export async function filterTestDocuments(docs) {
 }
 export const testIdForColumn = col => parseTestColumn(String(col).replace(/_(Attempted|Accuracy|Rank|Correct|Wrong|MBBS|STATUS|ABSENT|GRADE)$/i, '')).testName;
 export function scopeApplicationData(data, branch, catalog = []) {
+  setTestOrder(catalog);
   if (!branch) return data;
   const columns = data.testColumns || [];
   const allowed = columns.filter(c => matchesTestBranch(testIdForColumn(c), branch, catalog));
   const metadataKeys = new Set(['ROLL_KEY', 'centerCode', 'centreCode', 'stream', 'tests', '_id', '__v', 'createdAt', 'updatedAt']);
-  return { ...data, testColumns: allowed, tests: (data.tests || []).map(row => {
+  const testOrder = Object.fromEntries(catalog.filter(t => t.stream === 'NEET').map(t => [t.testId, getNeetTestOrder(t.testId)]).filter(([, order]) => order !== undefined));
+  allowed.sort((a, b) => compareTestsAsc(testIdForColumn(a), testIdForColumn(b)));
+  return { ...data, testOrder, testColumns: allowed, tests: (data.tests || []).map(row => {
     const result = Object.fromEntries(Object.entries(row).filter(([key]) => metadataKeys.has(key) || matchesTestBranch(testIdForColumn(key), branch, catalog)));
     if (row.tests) result.tests = Object.fromEntries(Object.entries(row.tests).filter(([key]) => matchesTestBranch(key, branch, catalog)));
     return result;
@@ -107,4 +114,13 @@ export async function registerBulkScoreBranches(marks, selection) {
     }
   }
   for (const [id, metadata] of registrations) await registerTestBranch(id, metadata);
+}
+
+
+// Set once, after a successful result write; corrections keep their original position.
+export async function recordResultUpload(testIds) {
+  for (const testId of new Set(testIds)) {
+    await TestBranch.updateOne({ testId, firstResultUploadedAt: null },
+      { $set: { firstResultUploadedAt: new Date() } });
+  }
 }

@@ -1,3 +1,4 @@
+import { recordResultUpload } from './testBranchService.js';
 import StudentRawMarks from '../models/StudentRawMarks.js';
 import TopicMap from '../models/TopicMap.js';
 import { TestBranch } from './testBranchService.js';
@@ -598,6 +599,7 @@ export async function upsertTestDoc(centerCode, rollKey, scores) {
     { upsert: true, setDefaultsOnInsert: true }
   );
 
+  await recordResultUpload(Object.keys(scores?.tests || flatToNested(scores || {}).tests));
   invalidateDataCache();
   return nestedToFlat(base);
 }
@@ -623,3 +625,4 @@ export async function loadSingleStudentDataFromDb(centerCode, rollKey) {
     testColumns: global.testColumns,
   });
 }
+

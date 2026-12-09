@@ -1,3 +1,4 @@
+import { recordResultUpload } from './services/testBranchService.js';
 import { gmailPublicRouter, gmailAdminRouter } from './routes/gmail.js';
 import { resultWorkbooksRouter } from './routes/resultWorkbooks.js';
 import { sameStudentMetricCentre } from './utils/studentMetricCentre.js';
@@ -51,7 +52,7 @@ import {
   invalidateDataCache,
 } from './services/dbService.js';
 import { flatToNested, parseTestColumn } from './utils/testColumns.js';
-import { compareTestsAsc } from './utils/testSort.js';
+import { compareTestsAsc, getNeetTestOrder } from './utils/testSort.js';
 import {
   computeOverview,
   rankStudentsByTest,
@@ -835,13 +836,13 @@ app.get('/api/analytics/student-chart', async (req, res) => {
     });
 
     await applyAdvancedChartMetrics(finalChartData, { stream: studentStream, branch: currentTestBranch(), profiles: globalData.profiles, roll: rollKey, centre: profileDoc.centerCode || centerCode });
-    res.json({ chartData: finalChartData, weakSubject: weakSubj });
+    res.json({ chartData: finalChartData.map(row => ({ ...row, testSequence: getNeetTestOrder(row.name) })), weakSubject: weakSubj });
   } catch (e) {
     console.error('Error fetching student chart details', e);
     if (isAdvanced(studentStream, currentTestBranch())) return res.status(503).json({ message: 'Unable to load JEE Advanced attempt-sheet data.', chartData: [] });
     // fallback with error info for debugging
     chartData.push({ name: 'ERROR: ' + e.message, Physics: 0, Chemistry: 0, Math: 0, Total: 0 });
-    res.json({ chartData, weakSubject: weakSubj });
+    res.json({ chartData: chartData.map(row => ({ ...row, testSequence: getNeetTestOrder(row.name) })), weakSubject: weakSubj });
   }
 });
 
@@ -1195,7 +1196,7 @@ app.get('/api/analytics/centre-chart', authenticateToken, async (req, res) => {
       }
     }
     await applyAdvancedChartMetrics(finalChartData, { stream, branch: currentTestBranch(), profiles: streamProfiles, centre: centerCode });
-    res.json({ chartData: finalChartData });
+    res.json({ chartData: finalChartData.map(row => ({ ...row, testSequence: getNeetTestOrder(row.name) })) });
   } catch (e) {
     console.error('Error fetching centre chart details', e);
     res.status(500).json({ chartData: [], message: e.message });
@@ -1608,6 +1609,7 @@ app.post(['/api/tests/bulk-upsert', '/api/tests/import/replace-complete'], authe
       // Register/validate the immutable test destination before starting the transaction.
       await registerTestBranch(req.body.testKey, req.body);
       const result = await replaceCompleteTest({ testKey: req.body.testKey, stream: req.body.stream, marks });
+      await recordResultUpload([req.body.testKey]);
       invalidateDataCache();
       return res.json(result);
     }
@@ -1931,6 +1933,7 @@ app.post('/api/admin/weak-topics/upload-test-sheet', authenticateToken, requireA
         marks:       s.marks,
       }));
       await StudentRawMarks.insertMany(marksDocs, { ordered: false });
+      await recordResultUpload([testId]);
       invalidateDataCache();
     }
 
@@ -2124,6 +2127,7 @@ app.post('/api/admin/weak-topics/upload-marks-sheet', authenticateToken, require
         marks:       s.marks,
       }));
       await StudentRawMarks.insertMany(marksDocs, { ordered: false });
+      await recordResultUpload([testId]);
       invalidateDataCache();
       console.log(`[MarksSheet] Inserted ${marksDocs.length} student raw mark docs for testId="${testId}".`);
     }
@@ -2565,5 +2569,6 @@ app.listen(PORT, async () => {
     console.log("Mongo Check Error:", e);
   }
 });
+
 
 

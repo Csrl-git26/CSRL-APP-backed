@@ -1,5 +1,29 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
+const orderContext = new AsyncLocalStorage();
+export const withTestOrder = callback => orderContext.run(new Map(), callback);
+export function setTestOrder(catalog) {
+  const context = orderContext.getStore();
+  if (!context) return;
+  context.clear();
+  for (const item of catalog) {
+    if (item.stream !== 'NEET') continue;
+    const time = new Date(item.firstResultUploadedAt || item.createdAt).getTime();
+    if (Number.isFinite(time)) context.set(String(item.testId).toUpperCase(), 3000 + time);
+  }
+}
+export function getNeetTestOrder(name) {
+  const key = String(name || '').trim().toUpperCase();
+  const baseline = ['NCT01', 'NCT02', 'NRT01', 'NAT01', 'NCT03', 'NRT02'];
+  const index = baseline.indexOf(key === 'NA01' ? 'NAT01' : key);
+  if (index >= 0) return 2000 + index;
+  return orderContext.getStore()?.get(key);
+}
+
 export function getTestLogicalIndex(name) {
   if (!name) return -1;
+  const uploadedOrder = getNeetTestOrder(name);
+  if (uploadedOrder !== undefined) return uploadedOrder;
   const match = String(name).match(/^([A-Za-z\-]+)(\d+)(.*)$/);
   if (!match) return -1;
   
@@ -39,3 +63,4 @@ export function compareTestsAsc(a, b) {
 export function compareTestsDesc(a, b) {
   return compareTestsAsc(b, a);
 }
+
