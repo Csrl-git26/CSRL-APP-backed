@@ -19,8 +19,10 @@ const testColumn = (column, testId) => parseTestColumn(column).testName === test
 // Only complete JEE Main question-level sheets qualify; incomplete sheets, NEET
 // statuses and Advanced scoring retain their existing paths. No database writes.
 export function reconcileMainResults(data, rawDocs, topicMaps, catalog = []) {
+  const catalogById = new Map();
+  for (const item of catalog) if (!catalogById.has(item.testId)) catalogById.set(item.testId, item);
   const mainTest = id => {
-    const metadata = catalog.find(t => t.testId === id);
+    const metadata = catalogById.get(id);
     const stream = metadata?.stream || (/^(MMT|NCT|NMT|NRT|NAT|NEET)/i.test(id) ? 'NEET' : 'JEE');
     return stream === 'JEE' && (metadata?.branch || 'MAIN') === 'MAIN';
   };
@@ -50,6 +52,16 @@ export function reconcileMainResults(data, rawDocs, topicMaps, catalog = []) {
   }
   const profiles = data.profiles.map(p => ({ ...p }));
   let tests = data.tests.map(t => ({ ...t }));
+  // Index once per snapshot; preserve row order, duplicate rows and alias rules.
+  const profileIndex = new Map(), testIndex = new Map();
+  const addRow = (index, row) => {
+    const key = identity(row);
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(row);
+  };
+  profiles.forEach(row => addRow(profileIndex, row));
+  tests.forEach(row => addRow(testIndex, row));
+  const studentIdentity = (roll, centre) => JSON.stringify(['JEE', centre, roll]);
   const reconciledIdentities = new Set();
   const columns = new Set(data.testColumns);
   for (const [key, docs] of groups) {
@@ -59,7 +71,7 @@ export function reconcileMainResults(data, rawDocs, topicMaps, catalog = []) {
     let valid = true;
     for (const doc of docs) {
       const roll = rollKey(doc.studentId);
-      const matching = profiles.filter(p => rollKey(p.ROLL_KEY) === roll && centreKey(p.centerCode) === centre && String(p.stream || 'JEE').toUpperCase() === 'JEE');
+      const matching = (profileIndex.get(studentIdentity(roll, centre)) || []);
       // Never silently remove records when an upload cannot be joined to profiles.
       if (!roll || !matching.length || new Set(matching.map(p => String(p.CATEGORY || 'GEN').trim().toUpperCase())).size > 1 || students.has(roll)) { valid = false; break; }
       const marks = new Map(Object.entries(doc.marks instanceof Map ? Object.fromEntries(doc.marks) : doc.marks || {}).map(([q, v]) => [questionKey(q), v]));
@@ -86,8 +98,8 @@ export function reconcileMainResults(data, rawDocs, topicMaps, catalog = []) {
       if (centreKey(p.centerCode) === centre && String(p.stream || 'JEE').toUpperCase() === 'JEE') reconciledIdentities.add(identity(p));
     }
     for (const [roll, student] of students) {
-      const matches = tests.filter(t => rollKey(t.ROLL_KEY) === roll && centreKey(t.centerCode) === centre && String(t.stream || 'JEE').toUpperCase() === 'JEE');
-      if (!matches.length) { const row = { ROLL_KEY: roll, centerCode: centre, stream: 'JEE' }; tests.push(row); matches.push(row); }
+      const matches = (testIndex.get(studentIdentity(roll, centre)) || []);
+      if (!matches.length) { const row = { ROLL_KEY: roll, centerCode: centre, stream: 'JEE' }; tests.push(row); addRow(testIndex, row); matches.push(row); }
       const values = {};
       if (student.appeared) {
         const total = { marks: 0, attempted: 0, correct: 0 };
