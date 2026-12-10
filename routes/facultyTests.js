@@ -9,7 +9,8 @@ router.get('/', async (req,res) => {
   try {
     const query = req.user.role === 'centre' && req.user.id !== 'centre' ? { centres: req.user.centerCode || '__NO_CENTRE__' } : {};
     const rows = await FacultyTestResult.find(query).select('-__v').lean();
-    res.json({ rows });
+    const profiles = await FacultyProfile.find(query).select('year email name subject centres joiningDate -_id').lean();
+    res.json({ rows, profiles });
   } catch { res.status(500).json({ message: 'Unable to load faculty results.' }); }
 });
 // Registration does not create test results or affect analytics.
