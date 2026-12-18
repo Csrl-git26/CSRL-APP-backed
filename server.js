@@ -958,6 +958,7 @@ app.get('/api/analytics/centre-chart', authenticateToken, async (req, res) => {
       const insights = computeTestInsights(streamProfiles, streamTests, testName, global.testColumns, { stream, branch: currentTestBranch() });
       const centreRow = insights.centreRows.find(r => r.code === centerCode);
       row.qualRate = centreRow && centreRow.appeared > 0 ? centreRow.qualRate : null;
+      row.qualificationCounts = centreRow?.appeared > 0 ? { qualified: centreRow.qualified, appeared: centreRow.appeared } : null;
       if (centreRow) {
         row['Total_Rank'] = insights.centreRows.findIndex(r => r.code === centerCode) + 1;
         const subjectsForStream = String(stream).toUpperCase() === 'NEET'
@@ -1077,6 +1078,7 @@ app.get('/api/analytics/centre-chart', authenticateToken, async (req, res) => {
             const defaultMin = streamKey === 'NEET' ? 550 : 100;
             const qCount = agg.studentTotals.filter(t => t >= defaultMin).length;
             row.qualRate = ((qCount / agg.count) * 100);
+            row.qualificationCounts = { qualified: qCount, appeared: agg.count };
           } else {
             row['Total_Attempted'] = null;
             row['Total_Accuracy'] = null;
@@ -1180,6 +1182,7 @@ app.get('/api/analytics/centre-chart', authenticateToken, async (req, res) => {
             if (agg.studentTotals && agg.studentTotals.length > 0) {
               const qCount = agg.studentTotals.filter(t => t >= overallMin).length;
               row.qualRate = ((qCount / agg.studentTotals.length) * 100);
+              row.qualificationCounts = { qualified: qCount, appeared: agg.studentTotals.length };
             }
           }
         }
@@ -1193,6 +1196,7 @@ app.get('/api/analytics/centre-chart', authenticateToken, async (req, res) => {
         const result = computeTestInsights(streamProfiles, streamTests, row.name, global.testColumns, { stream, branch: 'ADVANCED' });
         const centre = result.centreRows.find(c => c.code === centerCode);
         row.qualRate = centre?.appeared > 0 ? centre.qualRate : null;
+        row.qualificationCounts = centre?.appeared > 0 ? { qualified: centre.qualified, appeared: centre.appeared } : null;
       }
     }
     await applyAdvancedChartMetrics(finalChartData, { stream, branch: currentTestBranch(), profiles: streamProfiles, centre: centerCode });
